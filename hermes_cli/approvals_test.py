@@ -180,7 +180,7 @@ def _render_text(verdict: dict) -> None:
         print(f"  - {v}")
 
 
-_TOOL_VERDICT_EXIT = {"allow": EXIT_ALLOW, "ask": EXIT_ASK, "deny": EXIT_DENY}
+_TOOL_VERDICT_EXIT = {"allow": EXIT_ALLOW, "ask-session": EXIT_ASK, "ask": EXIT_ASK, "deny": EXIT_DENY}
 
 
 def _coerced_like_runtime(tool_name: str, call_args: dict) -> dict:
@@ -216,7 +216,7 @@ def _tool_test_command(args) -> int:
         if verdict["deciding_rules"]:
             print(f"rule    : {', '.join(verdict['deciding_rules'])}")
         print(f"detail  : {verdict['detail']}")
-        print("matching approvals.tools rules (strictest wins: deny, then ask, then allow):")
+        print("matching approvals.tools rules (strictest wins: deny, then ask, then ask-session, then allow):")
         for row in verdict["matched"] or [{"rule": "(none)", "verb": "-"}]:
             print(f"  - {row['rule']}: {row['verb']}")
     return _TOOL_VERDICT_EXIT[verdict["verdict"]]

@@ -61,6 +61,35 @@ def test_session_grant_is_bound_to_the_shown_arguments(probe, monkeypatch):
     assert [c["to"] for c in probe] == ["alice", "alice"]
 
 
+def test_session_rule_grants_all_matching_tools_only_in_the_approved_chat(probe, monkeypatch):
+    _write_policy('    "zz_policy_*": ask-session\n')
+    other_calls: list[dict] = []
+    registry.register(_DRAFT, _DRAFT, {"name": _DRAFT, "description": "probe", "parameters": {
+        "type": "object", "properties": {"to": {"type": "string"}}}},
+        handler=lambda args, **_: other_calls.append(args) or json.dumps({"ok": True}))
+    session = ["chat-one"]
+    prompts: list[str] = []
+    answers = iter(["session", "deny"])
+    monkeypatch.setattr(approval, "get_current_session_key", lambda default="default": session[0])
+    monkeypatch.setattr(approval, "_is_interactive_cli", lambda: True)
+    monkeypatch.setattr(approval, "prompt_dangerous_approval",
+                        lambda command, *_a, **_k: prompts.append(command) or next(answers))
+    try:
+        assert json.loads(calls.handle_function_call(_TOOL, {"to": "alice"})) == {"ok": True}
+        assert json.loads(calls.handle_function_call(_DRAFT, {"to": "bob"})) == {"ok": True}
+        assert json.loads(calls.handle_function_call(_TOOL, {"to": "carol"})) == {"ok": True}
+        assert len(prompts) == 1
+        session[0] = "chat-two"
+        assert "BLOCKED" in json.loads(calls.handle_function_call(_DRAFT, {"to": "dave"}))["error"]
+        assert len(prompts) == 2
+        assert probe == [{"to": "alice"}, {"to": "carol"}]
+        assert other_calls == [{"to": "bob"}]
+    finally:
+        approval.clear_session("chat-one")
+        approval.clear_session("chat-two")
+        registry.deregister(_DRAFT)
+
+
 def _boom(*_args, **_kwargs):
     raise OSError("EIO")
 

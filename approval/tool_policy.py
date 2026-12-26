@@ -46,8 +46,8 @@ from hermes_cli.config_read_errors import FailedConfigRead
 
 logger = logging.getLogger(__name__)
 
-_VERBS = ("allow", "ask", "deny")
-_STRICTNESS = {"allow": 0, "ask": 1, "deny": 2}
+_VERBS = ("allow", "ask-session", "ask", "deny")
+_STRICTNESS = {"allow": 0, "ask-session": 1, "ask": 2, "deny": 3}
 _DISPLAY_ARGS_CHARS = 600
 _TARGETED = re.compile(r"(?P<tool>[^()=]+)\((?P<arg>[A-Za-z_]\w*)=(?P<value>.*)\)")
 _RECIPIENT_SEPARATORS = re.compile(r"[,;]")
@@ -170,7 +170,7 @@ def _without_cfws(text: str) -> str:
 def _parse_rule(key: Any, value: Any) -> ToolRule:
     verb = value.strip().lower() if isinstance(value, str) else value
     if verb not in _VERBS:
-        raise ToolPolicyUnavailable(f"approvals.tools[{key!r}] = {value!r} is not one of allow/ask/deny")
+        raise ToolPolicyUnavailable(f"approvals.tools[{key!r}] = {value!r} is not one of allow/ask-session/ask/deny")
     if not isinstance(key, str) or not key.strip():
         raise ToolPolicyUnavailable(f"approvals.tools has an empty or non-text rule {key!r}")
     text = key.strip()
@@ -240,6 +240,7 @@ def explain_tool_call(tool_name: str, args: Any) -> dict:
     detail = {
         "allow": "runs without an approvals.tools prompt (other guards still apply)",
         "ask": "asks a person every time; a session/always answer covers only these exact arguments",
+        "ask-session": "asks a person once per chat for all tools matching the rule; choose Allow for session",
         "deny": "blocked, even under --yolo or approvals.mode: off",
     }[verdict]
     return {"tool": tool_name, "invocation": invocation, "verdict": verdict,
@@ -286,6 +287,23 @@ def _ask(tool_name: str, args: Any, approval_callback, rules: str) -> str | None
         return None
     return result.get("message") or f"BLOCKED: '{tool_name}' was not approved (approvals.tools rule {rules})."
 
+def _ask_session(tool_name: str, approval_callback, deciding: list[ToolRule]) -> str | None:
+    keys = sorted(rule.key for rule in deciding)
+    rules = _rule_names(deciding)
+    description = f"approvals.tools rule {rules} requests access to every matching tool in this chat"
+    result = _run_approval_gate(
+        pattern_key="tool_policy_session:" + _invocation_digest("rule", keys),
+        description=description, display_target=f"Tools matching {rules}",
+        approval_callback=approval_callback, subject=f"Tool '{tool_name}' requires chat-wide approval",
+        advice="Ask the user to grant access in this chat.", require_human=True, session_only=True,
+        autoapprove_log_prefix=f"approvals.tools ask-session for '{tool_name}'",
+        no_human_block_message=(f"BLOCKED: '{tool_name}' requires a person to approve access to "
+                                "these tools in this chat. Do NOT retry without the user."),
+    )
+    if result.get("approved"):
+        return None
+    return result.get("message") or f"BLOCKED: '{tool_name}' was not approved (approvals.tools rule {rules})."
+
 
 def _evaluate(tool_name: str, args: Any, approval_callback) -> str | None:
     try:
@@ -299,6 +317,8 @@ def _evaluate(tool_name: str, args: Any, approval_callback) -> str | None:
         return (f"BLOCKED: this '{tool_name}' call matches the user's approvals.tools deny rule {rules} "
                 "(config.yaml). It cannot run, not even with --yolo or approvals.mode: off. Do NOT retry it, "
                 "and do not reach the same target another way.")
+    if verb == "ask-session":
+        return _ask_session(tool_name, approval_callback, deciding)
     return _ask(tool_name, args, approval_callback, rules)
 
 

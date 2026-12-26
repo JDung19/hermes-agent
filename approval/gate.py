@@ -565,6 +565,11 @@ def is_approved(session_key: str, pattern_key: str) -> bool:
     """Session-scoped or permanent approval (see :func:`_approval_scope`)."""
     return _approval_scope(session_key, pattern_key) is not None
 
+def is_session_approved(session_key: str, pattern_key: str) -> bool:
+    """A grant in this chat only; permanent command allowlists cannot authorize it."""
+    with _lock:
+        return pattern_key in _session_approved.get(_session_grant_key(session_key), set())
+
 
 def _is_permanently_approved(pattern_key: str) -> bool:
     """Permanent approval only, with compatibility for migrated pattern keys (never the
@@ -1375,7 +1380,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
                session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
                is_ask: bool, smart: bool = False, pending_body=None, runs_on: str | None = None,
                why=None, boundary=None, effect=None, once_only: bool = False,
-               kind: str = "command", jobs: Optional[list] = None) -> dict:
+               kind: str = "command", jobs: Optional[list] = None, session_only: bool = False) -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``kind`` picks the card every surface draws (sent only when not ``command``); ``jobs`` (a batched schedule
@@ -1410,13 +1415,11 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
         if result is not None:
             return result
     pending_body = pending_body() if pending_body else None
-    # A command the scanners could not read to the end is approved one run at a time: a session or
-    # always grant on its key would wave through every later command that trips the scan budget.
-    # A manual-only class (an osascript program that can discard unsaved work) is one run too, as is ``once_only``.
+    # Incomplete scans, manual-only commands and once_only calls cannot persist grants.
     one_shot = once_only or smart_denied or manual_only or _SCAN_INCOMPLETE_DESCRIPTION in pattern_keys
-    # Opt-in (approvals.shared_chat_always: false): a shared chat with request-scoped approvers grants
-    # at most this chat's session, so no Always rule lets every later member's identical command through.
-    allow_permanent = not one_shot and not ((is_gateway or is_ask) and _shared_chat_withholds_always())
+    # Withhold Always for session-only rules or request-scoped shared chats configured to do so.
+    allow_permanent = not one_shot and not session_only and not (
+        (is_gateway or is_ask) and _shared_chat_withholds_always())
     # Only a prompt smart review actually escalated says so. A plugin or file-write approval in Smart mode
     # never ran the review and is not in Manual mode either: no policy line rather than a false one.
     # A job card (kind != command) asks whatever approvals.mode says, so no mode line fits it either.
@@ -1606,23 +1609,16 @@ def _run_approval_gate(
     cron_deny_message: str = "", single_query_deny_message: str = "", unattended_deny_message: str = "",
     autoapprove_log_prefix: str, fail_closed_when_no_human: bool = False, no_human_block_message: str = "",
     pattern_keys: list[str] | None = None, require_human: bool = False, effect=None, once_only=False,
+    session_only: bool = False,
 ) -> dict:
     """Shared human-approval gate for a flagged action (tool call or write): decision core for
     :func:`request_tool_approval` and the file-tool write gates.
 
-    Order: yolo bypass → session-cache short-circuit → interactive/gateway/unattended branch →
-    prompt → persistence. Input-shape checks (hardline, allowlist, pattern detection) are the
-    caller's job. ``fail_closed_when_no_human``: a non-interactive, non-gateway context with no
-    unattended context and no ask bridge BLOCKS instead of auto-approving, so a
-    plugin-flagged action never runs ungated. An active unattended context resolves
-    first: any deny blocks, and an approve (including ``single_query_mode: approve``)
-    skips that fail-closed branch.
-    Unattended deny text is ``ctx.block_message(subject, noun, advice)`` unless the caller passes
-    an explicit ``*_deny_message`` (the file-tool write gates word their own). ``pattern_keys``
-    (default ``[pattern_key]``) are what a session/always answer persists. ``require_human`` (an
-    explicit ``approvals.tools: ask`` rule): neither yolo / mode=off nor an unattended approve-mode
-    answers it, nor an automated callback marked ``_is_auto_approve``; only a person does, else it blocks.
-    ``once_only`` skips the session-cache short-circuit and offers neither session nor always.
+    Input-shape guards belong to callers. ``fail_closed_when_no_human`` blocks when no
+    unattended context or ask bridge exists; explicit unattended deny messages override the
+    generic one. ``require_human`` rejects yolo, off mode, unattended approvals and automated
+    callbacks. ``session_only`` ignores permanent grants and forbids saving them. ``once_only``
+    skips the cache and offers neither session nor permanent grants.
     """
     # Hardline blocks are the caller's job BEFORE this gate, so yolo here only skips the recoverable approval layer.
     # ``approvals.mode: off`` is the third bypass source (the Desktop "Approvals: off" toggle writes it); the shell
@@ -1630,9 +1626,13 @@ def _run_approval_gate(
     # dangerous-pattern prompts) must too, or "off" still prompts on those surfaces.
     if not require_human and _bypass_honoured(approval_context._get_approval_mode()):
         return _approved()
-    session_key = get_current_session_key()
+    session_key = get_current_session_key(default="") if session_only else get_current_session_key()
+    if session_only and not session_key:
+        return _blocked(no_human_block_message or "BLOCKED: no chat identity for session approval.",
+                        pattern_key=pattern_key, description=description)
     # A once-only action is asked every time: no earlier session or always grant on its key covers it.
-    if not once_only and is_approved(session_key, pattern_key):
+    if not once_only and (is_session_approved(session_key, pattern_key) if session_only
+                          else is_approved(session_key, pattern_key)):
         return _approved()
 
     approval_callback, is_cli, is_gateway, is_ask = _presence(approval_callback)
@@ -1681,7 +1681,7 @@ def _run_approval_gate(
         _ACTION_GATE, command=display_target, description=description, pattern_key=pattern_key,
         pattern_keys=pattern_keys or [pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
-        effect=effect, once_only=once_only,
+        effect=effect, once_only=once_only, session_only=session_only,
     )
 
 
