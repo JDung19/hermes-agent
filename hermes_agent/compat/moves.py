@@ -143,9 +143,12 @@ MOVES: dict[str, str] = {
     "agent.conversation_compression_image_shrink": "agent.compaction.media",
     # Collapsed into agent.compaction.media; a canary process that outlived an update imports it lazily.
     "agent.compaction.conversation_compression_image_shrink": "agent.compaction.media",
+    # Collapsed into agent.compaction.attempt; a canary process that outlived an update imports them lazily.
+    "agent.compaction.context_compressor_durable": "agent.compaction.attempt",
+    "agent.compaction.context_compressor_refill": "agent.compaction.attempt",
     "agent.context_compressor_summary": "agent.compaction.summary",
-    "agent.context_compressor_tail": "agent.compaction.context_compressor_tail",
-    "agent.context_compressor_window": "agent.compaction.context_compressor_window",
+    "agent.context_compressor_tail": "agent.compaction.attempt",
+    "agent.context_compressor_window": "agent.compaction.attempt",
     "agent.context_compressor_prune": "agent.compaction.stubs",
     "agent.prepared_compaction": "agent.compaction.prepared_compaction",
     "agent.replay_cleanup": "agent.compaction.replay_cleanup",

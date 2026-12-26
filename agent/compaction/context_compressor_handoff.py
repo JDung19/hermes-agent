@@ -9,17 +9,11 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from agent.compaction.stubs import elide
-from agent.compaction.context_compressor_budget import (
-    _append_text_to_content,
-    _authored_request_text,
-    _estimate_msg_budget_tokens,
-    _is_text_only_content,
-    _redact_compaction_text,
-    _request_text_as_typed,
-    _restated_request_text,
-    _tc_get,
+from agent.compaction.attempt import (
+    _append_text_to_content, _authored_request_text, _estimate_msg_budget_tokens, _is_text_only_content,
+    _redact_compaction_text, _request_text_as_typed, _restated_request_text, _tc_get, lean_trigger_limit,
+    tail_cut_pricer, tail_cut_progress_floor,
 )
-from agent.compaction.context_compressor_tail import lean_trigger_limit, tail_cut_pricer, tail_cut_progress_floor
 from agent.compaction.cut_plan import (
     align_boundary_backward as _cut_align_boundary_backward,
     align_boundary_forward as _cut_align_boundary_forward,
@@ -717,8 +711,8 @@ class HandoffAndInflightMixin:
             return False
 
     def _native_anthropic_budget(self):
-        """Tail prices on a preserved-thinking native Anthropic route, else None (``context_compressor_tail``)."""
-        from agent.compaction.context_compressor_tail import native_anthropic_tail_prices
+        """Tail prices on a preserved-thinking native Anthropic route, else None (``agent.compaction.attempt``)."""
+        from agent.compaction.attempt import native_anthropic_tail_prices
         return native_anthropic_tail_prices(self)
 
     def _find_tail_cut_by_tokens(
